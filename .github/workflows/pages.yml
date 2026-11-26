@@ -1,0 +1,50 @@
+name: pages
+
+# 公開リポジトリ backpaper0/tech-talks-public の Pages に、スライドの HTML と発表一覧の index を配信する。
+#
+# このファイルは原本リポジトリに置き、スナップショットに含めて公開リポジトリへ届ける
+# （.gitattributes で export-ignore の対象外にしてある）。原本では動かないように、
+# ジョブは公開リポジトリでだけ動く。
+#
+# 公開ワークフロー（publish.yml）は deploy key で main へ push するので、
+# GITHUB_TOKEN による push と違い、このワークフローを起動できる。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 配信が重なったら、古いほうは待たずに新しいほうだけを配信する
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.repository == 'backpaper0/tech-talks-public'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      # HTML のビルドだけなので、Chrome と日本語フォントは要らない
+      - run: mise run build:site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+#MISE description="Pages 用のサイトを _site/ にビルドする"
+#MISE sources=["*/slides.md", "*/assets/**/*", "scripts/build-site-index.cjs"]
+#MISE outputs=["_site/index.html", "_site/*/index.html"]
+# スライドは <発表>/index.html、その隣に assets/ を置く。発表一覧の index.html は各 slides.md の front matter から生成する
+set -euo pipefail
+shopt -s failglob # 発表が見つからなければ失敗させる
+out=_site
+rm -rf "$out"
+talks=()
+for slides in */slides.md; do
+  talk="${slides%/slides.md}"
+  talks+=("$talk")
+  timeout 120 marp --no-stdin "$slides" -o "$out/$talk/index.html"
+  if [ -d "$talk/assets" ]; then
+    mkdir -p "$out/$talk/assets"
+    cp -r "$talk/assets/." "$out/$talk/assets/"
+    find "$out/$talk/assets" -name .gitkeep -delete
+  fi
+done
+node scripts/build-site-index.cjs "$out/index.html" "${talks[@]}"

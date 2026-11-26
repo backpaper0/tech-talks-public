@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+#MISE description="はみ出しているスライドがないか確かめる"
+#MISE tools={"npm:puppeteer-core"="24.43.1"} # scripts/check-slides.cjs が require する
+#MISE sources=["*/slides.md", "*/assets/**/*", "scripts/check-slides.cjs"]
+set -euo pipefail
+shopt -s failglob # 発表が見つからなければ、何も確かめずに通らないよう失敗させる
+html="$(mktemp --suffix=.html)"
+trap 'rm -f "$html"' EXIT
+for slides in */slides.md; do
+  echo "check: $slides"
+  timeout 120 marp --no-stdin "$slides" --allow-local-files --template bare -o "$html"
+  NODE_PATH="$(mise where npm:puppeteer-core)/node_modules" timeout 120 node scripts/check-slides.cjs "$html"
+done

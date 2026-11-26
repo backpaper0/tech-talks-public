@@ -1,0 +1,155 @@
+min_version = "2026.10.4"
+
+[settings]
+experimental = true # [secrets.fnox] は experimental
+
+[tools]
+node = "24.22.3"               # Tasks 章: API を動かす
+"aqua:biomejs/biome" = "2.6.8" # Tasks 章: lint（GitHub のリリースから入る）
+watchexec = "2.8.0"            # Tasks 章: mise watch に要る
+fnox = "1.48.0"                # Secrets 章: DB のパスワードを渡す
+
+[env]
+# DB の接続情報。シークレットではないので平文で書く（compose.yaml と合わせる）
+DB_HOST = "localhost"
+DB_PORT = "5432"
+DB_USER = "app"
+DB_NAME = "meeting_room"
+# pinentry が端末を見つけられるように。TTY がない環境（IDE・CI など）では空にする
+GPG_TTY = "{{ exec(command='tty -s && tty || true') }}"
+
+# fnox.toml に書いたシークレット（DB_PASSWORD）を、secrets で許可したタスクにだけ渡す
+[secrets.fnox]
+
+# ---- Bootstrap 章: マシンの準備（宣言） ----
+
+# Docker 公式の apt リポジトリ
+[bootstrap.apt.sources.docker]
+uris = "https://download.docker.com/linux/ubuntu"
+components = "stable"
+key = "https://download.docker.com/linux/ubuntu/gpg"
+fingerprint = "9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88"
+
+# 未インストールのものだけを入れる（アップグレードはしない）
+[bootstrap.packages]
+"apt:docker-ce" = "latest"
+"apt:docker-ce-cli" = "latest"
+"apt:docker-ce-rootless-extras" = "latest"
+"apt:uidmap" = "latest"
+"apt:docker-compose-plugin" = "latest"
+"apt:docker-buildx-plugin" = "latest"
+# Secrets 章: 入れ物の準備
+"apt:pass" = "latest"
+"apt:pinentry-curses" = "latest" # 別の pinentry があると依存として入らないため明示する
+
+# rootful の Docker デーモンは止めて、自動起動もしない
+[bootstrap.services.docker]
+state = "stopped"
+enabled = false
+
+[bootstrap.services."docker.socket"]
+state = "stopped"
+enabled = false
+
+[tasks.deps]
+description = "依存パッケージを入れる"
+sources = ["package-lock.json"]
+outputs = ["node_modules/.package-lock.json"]
+run = "npm ci"
+
+[tasks.lint]
+description = "lint する"
+run = "biome check"
+
+[tasks.test]
+description = "単体テストを実行する"
+depends = ["deps"]
+sources = ["src/**/*.ts", "test/**/*.ts"]
+run = "node --test"
+
+[tasks.check]
+description = "lint と単体テストを並列に実行する"
+depends = ["lint", "test"]
+
+[tasks.build]
+description = "本番用の JavaScript をビルドする"
+depends = ["deps"]
+sources = ["src/**/*.ts", "tsconfig.json"]
+outputs = ["dist/**/*.js"]
+run = "npx tsc"
+
+# ---- Secrets 章: DB のパスワードは、ここで許可した 2 つのタスクにだけ届く ----
+
+[tasks."db:up"]
+description = "DB を起動し、ヘルスチェックが通るまで待つ"
+secrets = ["DB_PASSWORD"]
+run = "docker compose up -d --wait"
+
+[tasks.dev]
+description = "DB を起動し、API を動かす（保存すると再起動する）"
+depends = ["deps", "db:up"]
+secrets = ["DB_PASSWORD"]
+run = "node --watch src/server.ts"
+
+# ---- Bootstrap 章: 宣言では書けない手続き ----
+# mise bootstrap は最後に bootstrap タスクを実行する。毎回実行されるので、すべてガードを付ける
+
+[tasks.bootstrap]
+description = "Rootless Docker とシークレットの入れ物をそろえる"
+hide = true # mise bootstrap から実行するタスク。mise run で明示的に実行するものではないので、mise tasks に出さない
+depends = ["bootstrap:docker", "bootstrap:secrets"]
+
+[tasks."bootstrap:docker"]
+description = "Rootless Docker をセットアップする"
+hide = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+user="$(id -un)"
+
+# ① subuid / subgid が無ければ追加
+if ! grep -q "^$user:" /etc/subuid; then
+  sudo usermod --add-subuids 100000-165535 "$user"
+fi
+if ! grep -q "^$user:" /etc/subgid; then
+  sudo usermod --add-subgids 100000-165535 "$user"
+fi
+
+# ② linger を有効化（ログアウト後も rootless dockerd を動かす）
+if ! loginctl show-user "$user" --property=Linger | grep -q "Linger=yes"; then
+  sudo loginctl enable-linger "$user"
+fi
+
+# ③ 残っている rootful のソケットを削除
+if [ -S /var/run/docker.sock ]; then
+  sudo rm -f /var/run/docker.sock
+fi
+
+# ④ rootless の docker.service が動いていなければセットアップ
+if ! systemctl --user is-active --quiet docker.service; then
+  dockerd-rootless-setuptool.sh install
+fi
+'''
+
+# Secrets 章: 入れ物の準備。値（中身）は人が `fnox set DB_PASSWORD` で入れる
+[tasks."bootstrap:secrets"]
+description = "gpg 鍵を作り、pass のストアを初期化する"
+hide = true
+interactive = true # 鍵の生成で pinentry がパスフレーズを聞く
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ① gpg の秘密鍵が無ければ作る
+#    （grep -q は使わない。途中で読むのをやめると pipefail で「鍵なし」と誤判定しうるため）
+if ! gpg --list-secret-keys --with-colons | grep '^sec:' >/dev/null; then
+  gpg --quick-generate-key "$(git config user.name) <$(git config user.email)>"
+fi
+
+# ② pass のストアが無ければ、その鍵で初期化
+password_store="${PASSWORD_STORE_DIR:-$HOME/.password-store}"
+if [ ! -f "$password_store/.gpg-id" ]; then
+  fingerprint="$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ && !found { print $10; found = 1 }')"
+  pass init "$fingerprint"
+fi
+'''

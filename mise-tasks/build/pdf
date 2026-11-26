@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+#MISE description="スライドを PDF にビルドする"
+#MISE sources=["*/slides.md", "*/assets/**/*"]
+#MISE outputs=["dist/*/slides.pdf"]
+# 発表は slides.md を持つトップレベルのディレクトリ。発表ごとに dist/<発表>/slides.pdf を書き出す
+set -euo pipefail
+shopt -s failglob # 発表が見つからなければ失敗させる
+out=dist
+rm -rf "$out"
+for slides in */slides.md; do
+  talk="${slides%/slides.md}"
+  # stdin が端末でないと Marp は stdin を待って止まるので --no-stdin を付ける。万一に備えて timeout でも打ち切る
+  timeout 120 marp --no-stdin "$slides" --allow-local-files -o "$out/$talk/slides.pdf"
+done

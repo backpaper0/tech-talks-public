@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+#MISE description="build:site で書き出したサイトをローカルでプレビューする"
+#MISE depends=["build:site"]
+# Pages と同じく、/<発表>/ で <発表>/index.html を返す。ポートは PORT で変えられる
+set -euo pipefail
+port="${PORT:-3000}"
+url="http://localhost:$port"
+
+# アドレスを OSC 52 でターミナルに渡し、ホストのクリップボードに写してもらう。
+# serve 自身のコピーは xsel を使うので、X のディスプレイがない環境（OrbStack の isolated な Machine など）では失敗する。
+# OSC 52 はそういう環境でも、ターミナルが対応していれば届く。端末がなければ何もしない
+printf '\e]52;c;%s\a' "$(printf '%s' "$url" | base64)" 2>/dev/null >/dev/tty || true
+
+exec serve _site --listen "$port" --no-clipboard

@@ -1,0 +1,5 @@
+dist/
+node_modules/
+_site/
+.claude/worktrees/
+.claude/settings.local.json

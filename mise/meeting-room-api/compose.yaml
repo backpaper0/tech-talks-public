@@ -1,0 +1,23 @@
+services:
+  db:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_USER: app # シークレットでない接続情報は平文で書く（mise.toml の [env] と合わせる）
+      POSTGRES_DB: meeting_room
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password # パスワードは値ではなくファイルで渡す
+      PGUSER: app # docker compose exec db psql を引数なしで使えるように
+      PGDATABASE: meeting_room
+    secrets:
+      - db_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready"]
+      interval: 1s
+      retries: 30
+
+secrets:
+  db_password:
+    environment: DB_PASSWORD # mise が許可したタスク（db:up・dev）にだけ渡す環境変数から作る

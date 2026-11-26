@@ -1,0 +1,47 @@
+# preview:site に要るものだけを mise install で入れる。
+# それ以外は lazy にして、使うタスク（やコマンド）を初めて実行したときに入れる。
+# puppeteer-core はコマンドのないライブラリで lazy にできないので、check:slides の tools で宣言する。
+[tools]
+node = "24"
+"npm:@marp-team/marp-cli" = "4.5.1"
+"npm:serve" = "14.2.6"
+shellcheck = { version = "0.11.0", lazy = true } # lint
+watchexec = { version = "2.8.0", lazy = true }  # mise watch
+
+# PDF のビルドに使う Google Chrome と日本語フォント（mise bootstrap で入れる）。
+# Marp は /usr/bin/google-chrome-stable を自動で見つけるので、--browser-path は要らない。
+
+# Chrome の postinst と cron.daily が google-chrome.sources を書き足さないようにする。
+# 書き足されると、下の mise-google-chrome.sources と同じリポジトリが二重に登録される。
+[bootstrap.files."/etc/default/google-chrome"]
+content = """
+repo_add_once="false"
+repo_reenable_on_distupgrade="false"
+"""
+owner = "root"
+mode = "0644"
+phase = "pre-packages"
+
+# Google Chrome 公式の apt リポジトリ。
+# URI は postinst が書く chrome-stable/deb/ とずらし、万一書き足されても Signed-By が衝突しないようにする。
+[bootstrap.apt.sources.google-chrome]
+uris = "https://dl.google.com/linux/chrome/deb/"
+suites = "stable" # 省略するとコードネーム（resolute）になり、取得に失敗する
+components = "main"
+key = "https://dl.google.com/linux/linux_signing_key.pub"
+fingerprint = "EB4C 1BFD 4F04 2F6D DDCC EC91 7721 F63B D38B 4796"
+
+[bootstrap.packages]
+"apt:google-chrome-stable" = "latest"
+"apt:fonts-noto-cjk" = "latest" # ないと PDF の日本語が豆腐（□）になる
+
+# 複数行のシェルスクリプトになるタスクは File tasks として mise-tasks/ に置く
+# （mise/tasks/ も既定の置き場だが、mise/ は発表のディレクトリなので使わない）
+
+[tasks.build]
+description = "Pages 用のサイトと PDF をビルドする"
+depends = ["build:site", "build:pdf"]
+
+[tasks.lint]
+description = "File tasks のシェルスクリプトを ShellCheck で確かめる"
+run = "shellcheck mise-tasks/*/*"
